@@ -13,15 +13,12 @@ jobs:
           
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: 'latest'
           
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v2
         with:
           gradle-version: 8.2
 
-      # BIKIN SEMUA FILE KODINGAN OTOMATIS
       - name: Create Source Files
         run: |
           mkdir -p app/src/main/java/com/chessoverlay
@@ -78,8 +75,40 @@ jobs:
           </manifest>
           EOF
 
-          # (Kode Kotlin disingkat di sini biar nggak kepanjangan, lo bisa copy dari chat sebelumnya atau minta lagi ke gue)
-          echo "package com.chessoverlay; class MainActivity : android.app.Activity() {}" > app/src/main/java/com/chessoverlay/MainActivity.kt
+          # Bikin file Kotlin dummy dulu biar build-nya jalan
+          cat << 'EOF' > app/src/main/java/com/chessoverlay/MainActivity.kt
+          package com.chessoverlay
+          import android.app.Activity
+          import android.os.Bundle
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+              }
+          }
+          EOF
+          
+          cat << 'EOF' > app/src/main/java/com/chessoverlay/OverlayService.kt
+          package com.chessoverlay
+          import android.app.Service
+          import android.content.Intent
+          import android.os.IBinder
+          class OverlayService : Service() {
+              override fun onBind(intent: Intent?): IBinder? = null
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/chessoverlay/ChessBoardView.kt
+          package com.chessoverlay
+          import android.content.Context
+          import android.view.View
+          class ChessBoardView(context: Context) : View(context)
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/chessoverlay/StockfishEngine.kt
+          package com.chessoverlay
+          import android.content.Context
+          class StockfishEngine(context: Context)
+          EOF
           
       - name: Download and Extract Stockfish
         run: |
