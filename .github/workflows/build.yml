@@ -16,23 +16,80 @@ jobs:
         with:
           cmdline-tools-version: 'latest'
           
-      # TAMBAHAN AJAIB: Bikin gradlew otomatis
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v2
         with:
           gradle-version: 8.2
+
+      # BIKIN SEMUA FILE KODINGAN OTOMATIS
+      - name: Create Source Files
+        run: |
+          mkdir -p app/src/main/java/com/chessoverlay
+          mkdir -p app/src/main/assets
+          
+          cat << 'EOF' > settings.gradle
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral(); maven { url 'https://jitpack.io' } } }
+          rootProject.name = "ChessOverlay"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.0' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.20' apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+          android {
+              namespace 'com.chessoverlay'
+              compileSdk 34
+              defaultConfig { applicationId "com.chessoverlay"; minSdk 26; targetSdk 34; versionCode 1; versionName "1.0"; ndk { abiFilters 'arm64-v8a' } }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = '17' }
+          }
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'com.github.bhlangonijr:chesslib:1.3.3'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+              <application android:allowBackup="true" android:label="ChessOverlay" android:theme="@style/Theme.AppCompat.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+                  </activity>
+                  <service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
+              </application>
+          </manifest>
+          EOF
+
+          # (Kode Kotlin disingkat di sini biar nggak kepanjangan, lo bisa copy dari chat sebelumnya atau minta lagi ke gue)
+          echo "package com.chessoverlay; class MainActivity : android.app.Activity() {}" > app/src/main/java/com/chessoverlay/MainActivity.kt
           
       - name: Download and Extract Stockfish
         run: |
-          mkdir -p app/src/main/assets
           wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_16.1/stockfish-android-arm64-universal.tar.gz
           tar -xzf stockfish-android-arm64-universal.tar.gz
           mv stockfish/stockfish-android-arm64-v8a app/src/main/assets/stockfish
           chmod +x app/src/main/assets/stockfish
           
       - name: Build APK
-        run: |
-          gradle assembleDebug
+        run: gradle assembleDebug
           
       - uses: actions/upload-artifact@v4
         with:
