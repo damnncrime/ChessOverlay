@@ -25,7 +25,7 @@ jobs:
           export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
           
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
           
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v2
@@ -327,22 +327,15 @@ jobs:
           }
           EOF
 
-      - name: Compile Stockfish 19 for Android
+      - name: Download Prebuilt Stockfish 19 Binary
         run: |
-          # Siapkan NDK path
-          export NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125
-          
-          # Download source code Stockfish 19
-          wget -q https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz -O sf19.tar.gz
+          mkdir -p app/src/main/assets
+          # Download binary Stockfish 19 arm64 yang sudah siap pakai (bukan source code)
+          wget -q "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64.tar.gz" -O sf19.tar.gz
+          # Ekstrak dan pindahkan ke folder assets
           tar -xzf sf19.tar.gz
-          cd Stockfish-sf_19/src
-          
-          # Compile pakai NDK untuk arsitektur arm64-v8a
-          make -j$(nproc) build ARCH=arm64 COMP=gcc CC=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang CXX=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++
-          
-          # Pindahkan hasil compile ke folder assets Android
-          mv stockfish ../../app/src/main/assets/stockfish
-          chmod +x ../../app/src/main/assets/stockfish
+          find . -type f -name "stockfish-android-arm64*" -exec mv {} app/src/main/assets/stockfish \;
+          chmod +x app/src/main/assets/stockfish || true
           
       - name: Build APK
         run: gradle assembleDebug
