@@ -78,7 +78,7 @@ jobs:
           </manifest>
           EOF
 
-          # Bikin file Kotlin dummy dulu biar build-nya jalan
+          # File Kotlin Dummy (Biar Build-nya lolos dulu)
           cat << 'EOF' > app/src/main/java/com/chessoverlay/MainActivity.kt
           package com.chessoverlay
           import android.app.Activity
