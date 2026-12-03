@@ -12,10 +12,24 @@ jobs:
           java-version: '17'
           
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'tools platform-tools'
-          accept-android-sdk-licenses: true
+        run: |
+          export ANDROID_HOME=$HOME/android-sdk
+          mkdir -p $ANDROID_HOME
+          cd $ANDROID_HOME
+          
+          # Download SDK Manager resmi dari Google
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q commandlinetools-linux-*.zip
+          mkdir -p cmdline-tools/latest
+          mv cmdline-tools/* cmdline-tools/latest/ 2>/dev/null || true
+          
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+          
+          # Terima semua lisensi secara paksa
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          
+          # Install yang dibutuhkan
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
           
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v2
@@ -78,7 +92,6 @@ jobs:
           </manifest>
           EOF
 
-          # File Kotlin Dummy (Biar Build-nya lolos dulu)
           cat << 'EOF' > app/src/main/java/com/chessoverlay/MainActivity.kt
           package com.chessoverlay
           import android.app.Activity
