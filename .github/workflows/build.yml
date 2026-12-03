@@ -17,7 +17,6 @@ jobs:
           mkdir -p $ANDROID_HOME
           cd $ANDROID_HOME
           
-          # Download SDK Manager resmi dari Google
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q commandlinetools-linux-*.zip
           mkdir -p cmdline-tools/latest
@@ -25,10 +24,7 @@ jobs:
           
           export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
           
-          # Terima semua lisensi secara paksa
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          
-          # Install yang dibutuhkan
           sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
           
       - name: Setup Gradle
@@ -125,12 +121,13 @@ jobs:
           import android.content.Context
           class StockfishEngine(context: Context)
           EOF
-          
+
       - name: Download and Extract Stockfish
         run: |
-          wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_16.1/stockfish-android-arm64-universal.tar.gz
-          tar -xzf stockfish-android-arm64-universal.tar.gz
-          mv stockfish/stockfish-android-arm64-v8a app/src/main/assets/stockfish
+          mkdir -p app/src/main/assets
+          wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_16.1/stockfish-android-arm64.tar.gz
+          tar -xzf stockfish-android-arm64.tar.gz
+          mv stockfish-android-arm64 app/src/main/assets/stockfish
           chmod +x app/src/main/assets/stockfish
           
       - name: Build APK
