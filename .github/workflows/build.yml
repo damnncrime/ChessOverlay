@@ -32,7 +32,7 @@ jobs:
         with:
           gradle-version: 8.2
 
-      - name: Create Source Files
+      - name: Create Real Source Files
         run: |
           mkdir -p app/src/main/java/com/chessoverlay
           mkdir -p app/src/main/assets
@@ -88,46 +88,257 @@ jobs:
           </manifest>
           EOF
 
+          # MAIN ACTIVITY
           cat << 'EOF' > app/src/main/java/com/chessoverlay/MainActivity.kt
           package com.chessoverlay
-          import android.app.Activity
+          import android.content.Intent
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
           import android.os.Bundle
-          class MainActivity : Activity() {
+          import android.provider.Settings
+          import androidx.appcompat.app.AppCompatActivity
+
+          class MainActivity : AppCompatActivity() {
+              private val REQ_OVERLAY = 1001
+              private val REQ_CAPTURE = 1002
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  if (!Settings.canDrawOverlays(this)) {
+                      startActivityForResult(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")), REQ_OVERLAY)
+                      return
+                  }
+                  requestCapture()
+              }
+              private fun requestCapture() {
+                  val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
+              }
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == REQ_OVERLAY) {
+                      if (Settings.canDrawOverlays(this)) requestCapture()
+                  } else if (requestCode == REQ_CAPTURE && resultCode == RESULT_OK && data != null) {
+                      val svc = Intent(this, OverlayService::class.java)
+                      svc.putExtra("resultCode", resultCode)
+                      svc.putExtra("data", data)
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
+                      finish()
+                  }
               }
           }
           EOF
-          
+
+          # OVERLAY SERVICE
           cat << 'EOF' > app/src/main/java/com/chessoverlay/OverlayService.kt
           package com.chessoverlay
-          import android.app.Service
+          import android.app.*
+          import android.content.Context
           import android.content.Intent
+          import android.graphics.PixelFormat
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.Build
           import android.os.IBinder
+          import android.view.*
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
           class OverlayService : Service() {
+              private lateinit var windowManager: WindowManager
+              private lateinit var overlayView: View
+              private lateinit var arrowView: ChessBoardView
+              private lateinit var engine: StockfishEngine
+              private lateinit var projection: MediaProjection
+              private val CHANNEL_ID = "chess_overlay_channel"
+
               override fun onBind(intent: Intent?): IBinder? = null
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  createNotificationChannel()
+                  startForeground(1, buildNotification())
+                  windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  engine = StockfishEngine(this)
+                  val resultCode = intent?.getIntExtra("resultCode", 0) ?: 0
+                  val data = intent?.getParcelableExtra<Intent>("data")
+                  if (data != null) {
+                      val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                      projection = mpm.getMediaProjection(resultCode, data)
+                  }
+                  buildOverlay()
+                  startEngineLoop()
+                  return START_STICKY
+              }
+
+              private fun buildOverlay() {
+                  val params = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  params.gravity = Gravity.TOP or Gravity.START
+                  params.x = 60; params.y = 300
+
+                  val menu = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(0xCC1A1A1A.toInt())
+                      setPadding(20, 20, 20, 20)
+                  }
+                  val title = TextView(this).apply { text = "TITANNATIVE"; setTextColor(0xFF00FF44.toInt()); textSize = 16f }
+                  val evalText = TextView(this).apply { text = "eval: --"; setTextColor(0xFFFFFFFF.toInt()) }
+                  val mateText = TextView(this).apply { text = "peluang mate: --"; setTextColor(0xFFFFAA00.toInt()) }
+
+                  menu.addView(title); menu.addView(evalText); menu.addView(mateText)
+                  overlayView = menu
+                  windowManager.addView(overlayView, params)
+
+                  val arrowParams = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  arrowView = ChessBoardView(this)
+                  windowManager.addView(arrowView, arrowParams)
+
+                  ChessBoardView.callback = { eval, mate, move ->
+                      evalText.text = "eval: $eval"; mateText.text = "mate: $mate%"
+                      arrowView.setBestMove(move); arrowView.invalidate()
+                  }
+              }
+
+              private fun startEngineLoop() {
+                  Thread {
+                      while (true) {
+                          val fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+                          val result = engine.analyze(fen, depth = 18)
+                          ChessBoardView.callback?.invoke(result.eval, result.mateChance, result.move)
+                          Thread.sleep(800)
+                      }
+                  }.start()
+              }
+
+              private fun buildNotification(): Notification {
+                  return Notification.Builder(this, CHANNEL_ID).setContentTitle("Chess Overlay").setContentText("Running").setSmallIcon(android.R.drawable.ic_menu_view).build()
+              }
+
+              private fun createNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val ch = NotificationChannel(CHANNEL_ID, "Chess Overlay", NotificationManager.IMPORTANCE_LOW)
+                      (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+                  }
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  if (::overlayView.isInitialized) windowManager.removeView(overlayView)
+                  if (::arrowView.isInitialized) windowManager.removeView(arrowView)
+                  if (::engine.isInitialized) engine.close()
+              }
           }
           EOF
 
+          # CHESS BOARD VIEW
           cat << 'EOF' > app/src/main/java/com/chessoverlay/ChessBoardView.kt
           package com.chessoverlay
           import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.Path
           import android.view.View
-          class ChessBoardView(context: Context) : View(context)
+          import kotlin.math.atan2
+          import kotlin.math.cos
+          import kotlin.math.sin
+
+          class ChessBoardView(context: Context) : View(context) {
+              companion object { var callback: ((String, Int, String) -> Unit)? = null }
+              private var bestMove: String = ""
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#00FF44"); strokeWidth = 8f; style = Paint.Style.FILL }
+              fun setBestMove(move: String) { bestMove = move }
+              override fun onDraw(canvas: Canvas) {
+                  super.onDraw(canvas)
+                  if (bestMove.length < 4) return
+                  val fromCol = bestMove[0] - 'a'; val fromRow = bestMove[1] - '1'
+                  val toCol = bestMove[2] - 'a'; val toRow = bestMove[3] - '1'
+                  val square = width / 8f; val boardLeft = 0f; val boardTop = height * 0.15f
+                  val sx = boardLeft + (fromCol + 0.5f) * square; val sy = boardTop + (7 - fromRow + 0.5f) * square
+                  val ex = boardLeft + (toCol + 0.5f) * square; val ey = boardTop + (7 - toRow + 0.5f) * square
+                  drawArrow(canvas, sx, sy, ex, ey)
+              }
+              private fun drawArrow(canvas: Canvas, sx: Float, sy: Float, ex: Float, ey: Float) {
+                  val angle = atan2(ey - sy, ex - sx); val headLen = 30f
+                  canvas.drawLine(sx, sy, ex, ey, paint)
+                  val path = Path()
+                  path.moveTo(ex, ey)
+                  path.lineTo(ex - headLen * cos(angle - 0.5f), ey - headLen * sin(angle - 0.5f))
+                  path.lineTo(ex - headLen * cos(angle + 0.5f), ey - headLen * sin(angle + 0.5f))
+                  path.close(); canvas.drawPath(path, paint)
+              }
+          }
           EOF
 
+          # STOCKFISH ENGINE
           cat << 'EOF' > app/src/main/java/com/chessoverlay/StockfishEngine.kt
           package com.chessoverlay
           import android.content.Context
-          class StockfishEngine(context: Context)
+          import java.io.BufferedReader
+          import java.io.File
+          import java.io.InputStreamReader
+          import java.io.OutputStreamWriter
+
+          data class EngineResult(val move: String, val eval: String, val mateChance: Int)
+
+          class StockfishEngine(context: Context) {
+              private var process: Process? = null
+              private var writer: OutputStreamWriter? = null
+              private var reader: BufferedReader? = null
+              init {
+                  val sfFile = File(context.filesDir, "stockfish")
+                  if (!sfFile.exists()) {
+                      context.assets.open("stockfish").use { input -> sfFile.outputStream().use { out -> input.copyTo(out) } }
+                      sfFile.setExecutable(true)
+                  }
+                  process = ProcessBuilder(sfFile.absolutePath).redirectErrorStream(true).start()
+                  writer = OutputStreamWriter(process!!.outputStream)
+                  reader = BufferedReader(InputStreamReader(process!!.inputStream))
+                  send("uci"); waitFor("uciok"); send("isready"); waitFor("readyok")
+              }
+              private fun send(cmd: String) { writer?.apply { write("$cmd\n"); flush() } }
+              private fun waitFor(token: String) { var line: String?; do { line = reader?.readLine() } while (line != null && !line.contains(token)) }
+              fun analyze(fen: String, depth: Int = 18): EngineResult {
+                  send("position fen $fen"); send("go depth $depth")
+                  var bestMove = ""; var lastEval = "0.00"; var mateChance = 0
+                  while (true) {
+                      val line = reader?.readLine() ?: break
+                      if (line.startsWith("info") && line.contains("score")) {
+                          val cp = Regex("score cp (-?\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
+                          val mate = Regex("score mate (-?\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
+                          if (mate != null) { lastEval = "M$mate"; mateChance = if (mate > 0) 100 else 0 }
+                          else if (cp != null) { lastEval = String.format("%+.2f", cp / 100f); mateChance = cpToMateChance(cp) }
+                      }
+                      if (line.startsWith("bestmove")) { bestMove = line.split(" ")[1]; break }
+                  }
+                  return EngineResult(bestMove, lastEval, mateChance)
+              }
+              private fun cpToMateChance(cp: Int): Int {
+                  return when {
+                      cp >= 600 -> 88; cp >= 400 -> 72; cp >= 300 -> 60; cp >= 150 -> 42
+                      cp >= 50 -> 28; cp >= 0 -> 15; cp >= -100 -> 8; else -> 2
+                  }
+              }
+              fun close() { send("quit"); process?.destroy() }
+          }
           EOF
 
       - name: Download and Extract Stockfish
         run: |
           mkdir -p app/src/main/assets
-          wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_16.1/stockfish-android-arm64.tar.gz
-          tar -xzf stockfish-android-arm64.tar.gz
-          mv stockfish-android-arm64 app/src/main/assets/stockfish
+          # Download Stockfish 19 Android Universal
+          wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz
+          tar -xzf stockfish-android-arm64-universal.tar.gz
+          # Ambil binary arm64-v8a yang ada di dalam folder hasil ekstrak
+          find . -name "stockfish-android-arm64-v8a" -exec mv {} app/src/main/assets/stockfish \;
           chmod +x app/src/main/assets/stockfish
           
       - name: Build APK
