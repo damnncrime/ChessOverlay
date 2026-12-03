@@ -25,7 +25,7 @@ jobs:
           export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
           
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" > /dev/null 2>&1 || true
           
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v2
@@ -88,7 +88,6 @@ jobs:
           </manifest>
           EOF
 
-          # MAIN ACTIVITY
           cat << 'EOF' > app/src/main/java/com/chessoverlay/MainActivity.kt
           package com.chessoverlay
           import android.content.Intent
@@ -129,7 +128,6 @@ jobs:
           }
           EOF
 
-          # OVERLAY SERVICE
           cat << 'EOF' > app/src/main/java/com/chessoverlay/OverlayService.kt
           package com.chessoverlay
           import android.app.*
@@ -238,7 +236,6 @@ jobs:
           }
           EOF
 
-          # CHESS BOARD VIEW
           cat << 'EOF' > app/src/main/java/com/chessoverlay/ChessBoardView.kt
           package com.chessoverlay
           import android.content.Context
@@ -278,7 +275,6 @@ jobs:
           }
           EOF
 
-          # STOCKFISH ENGINE
           cat << 'EOF' > app/src/main/java/com/chessoverlay/StockfishEngine.kt
           package com.chessoverlay
           import android.content.Context
@@ -331,15 +327,22 @@ jobs:
           }
           EOF
 
-      - name: Download and Extract Stockfish
+      - name: Compile Stockfish 19 for Android
         run: |
-          mkdir -p app/src/main/assets
-          # Download Stockfish 19 Android Universal
-          wget -q https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-android-arm64-universal.tar.gz
-          tar -xzf stockfish-android-arm64-universal.tar.gz
-          # Ambil binary arm64-v8a yang ada di dalam folder hasil ekstrak
-          find . -name "stockfish-android-arm64-v8a" -exec mv {} app/src/main/assets/stockfish \;
-          chmod +x app/src/main/assets/stockfish
+          # Siapkan NDK path
+          export NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125
+          
+          # Download source code Stockfish 19
+          wget -q https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz -O sf19.tar.gz
+          tar -xzf sf19.tar.gz
+          cd Stockfish-sf_19/src
+          
+          # Compile pakai NDK untuk arsitektur arm64-v8a
+          make -j$(nproc) build ARCH=arm64 COMP=gcc CC=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang CXX=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++
+          
+          # Pindahkan hasil compile ke folder assets Android
+          mv stockfish ../../app/src/main/assets/stockfish
+          chmod +x ../../app/src/main/assets/stockfish
           
       - name: Build APK
         run: gradle assembleDebug
